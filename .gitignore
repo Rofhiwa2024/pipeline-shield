@@ -209,6 +209,12 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# Runtime data and serialized artifacts
+*.pkl
+*.joblib
+models/*.bin
+data/raw/
+
 # Marimo
 marimo/_static/
 marimo/_lsp/

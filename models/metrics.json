@@ -1,0 +1,14 @@
+{
+  "dataset_source": "synthetic-fallback",
+  "metrics": {
+    "flagged_rate": 0.05,
+    "flagged_records": 10,
+    "records_total": 200
+  },
+  "parameters": {
+    "contamination": 0.05,
+    "n_estimators": 100,
+    "random_state": 42
+  },
+  "run_timestamp": "2026-12-30T19:23:48.049331+00:00"
+}

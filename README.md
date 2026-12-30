@@ -1,62 +1,41 @@
-# Customer Churn Analytics & Prediction
+# pipeline-shield
 
-[![GitHub Codespaces](https://img.shields.io/badge/Open_in-GitHub_Codespaces-blue?logo=github)](https://github.com/codespaces/new)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-brightgreen.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+## Problem
 
-## Overview
-Customer churn is a critical metric for subscription-based businesses. This project builds an end-to-end machine learning pipeline to identify high-risk customers, allowing teams to take proactive retention measures.
+Operational logs are often ingested without consistent schema checks, making malformed records and unusual behavior difficult to identify. This project validates structured logs and produces a reproducible baseline anomaly report.
 
-* **Key Finding:** Customers without automatic payment methods are 3x more likely to cancel within 90 days.
-* **Best Model:** A churn model trained with preprocessing, class-imbalance handling, and cross-validation, with a test ROC-AUC of 0.5395.
+## Architecture
 
----
+- `src/data_loader.py` reads CSV or JSON Lines input and provides deterministic synthetic logs only as an explicit local-testing fallback.
+- `src/data_preprocessing.py` validates required fields and converts timestamps, durations, and categorical features for analysis.
+- `src/train.py` fits a seeded Isolation Forest and writes run metadata, parameters, and flagged-record metrics to `models/metrics.json`.
+- `tests/test_data_loader.py` covers valid input, malformed rows, missing fields, and previously unseen categories.
 
-## 📁 Repository Structure
+## Security
 
-```text
-├── data/               # Raw and processed datasets (git-ignored if large)
-├── notebooks/          # Exploratory Data Analysis (EDA) notebooks
-│   └── 01_eda.ipynb    # Main analysis and visual insights
-├── src/                # Modular Python scripts for data pipelines
-│   ├── data_loader.py  # Utility functions for fetching, cleaning, and preprocessing data
-│   └── train.py        # Model training and evaluation script
-├── tests/              # Regression tests for data loading and preprocessing
-├── .gitignore          # Excluded files (data files, venv, cache)
-├── requirements.txt    # Project dependencies
-└── README.md           # Project documentation
-```
+The pipeline does not write or load Python object serialization artifacts. `pickle` and `joblib` files can execute arbitrary code when loaded, so model serialization was removed. The JSON metrics file contains data only and is not a deployable model artifact.
 
----
+## Run
 
-## 🚀 Quick Start
+Install dependencies and run the test suite:
 
-### 1. Clone the Repository
-```bash
-git clone https://github.com/Rofhiwa2024/Customer-Churn-Analytics-Prediction.git
-cd Customer-Churn-Analytics-Prediction
-```
-
-### 2. Install Dependencies
 ```bash
 pip install -r requirements.txt
+pytest
 ```
 
-### 3. Run the Training Pipeline
+Provide a CSV or JSON Lines file with `timestamp`, `level`, `service`, and `duration_ms` fields:
+
 ```bash
-python src/train.py
+python src/train.py data/raw/logs.csv
 ```
 
----
+For local testing or CI without input data:
 
-## 📊 Model Metrics
+```bash
+python src/train.py --synthetic-fallback
+```
 
-The latest training run produced the following evaluation metrics for the best model:
+## Limitations
 
-- ROC-AUC: 0.5395
-- Accuracy: 0.54
-- Precision: 0.34
-- Recall: 0.57
-- F1-score: 0.42
-
-Cross-validation stability was also assessed with 5-fold stratified CV, yielding a mean ROC-AUC of 0.5110 ± 0.0310.
+The baseline is unsupervised and has no labeled outcomes, so it reports flagged counts and rates rather than precision, recall, or false-positive rates. Its fixed contamination setting may not fit every service. Categorical and duration patterns are considered, but log message content is not analyzed. The metrics file records the run but does not preserve a model for inference.

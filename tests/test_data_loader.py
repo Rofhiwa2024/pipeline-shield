@@ -1,80 +1,93 @@
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
+import pytest
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "src"))
 
-from data_loader import generate_or_load_data, prepare_pipeline_data
+from data_loader import generate_synthetic_logs, load_logs
+from data_preprocessing import prepare_log_features, validate_logs
 
 
-def test_generate_or_load_data_returns_non_empty_dataframe():
-    df = generate_or_load_data()
-
-    assert isinstance(df, pd.DataFrame)
-    assert not df.empty
-    assert {"tenure_months", "monthly_charges", "contract_type", "payment_method", "churn"}.issubset(df.columns)
-
-
-def test_prepare_pipeline_data_removes_nulls_and_returns_expected_columns():
-    df = pd.DataFrame(
+def test_load_logs_reads_valid_csv(tmp_path):
+    source = tmp_path / "logs.csv"
+    pd.DataFrame(
         {
-            "tenure_months": [1, 2, np.nan, 4],
-            "monthly_charges": [20.0, 30.0, 40.0, np.nan],
-            "contract_type": ["Month-to-month", None, "One year", "Two year"],
-            "payment_method": ["Electronic check", "Mailed check", "Electronic check", "Bank transfer"],
-            "churn": [0, 1, 0, 1],
+            "timestamp": ["2025-01-01T00:00:00Z", "2025-01-01T00:01:00Z"],
+            "level": ["info", "ERROR"],
+            "service": ["api", "worker"],
+            "duration_ms": [10, 25],
+        }
+    ).to_csv(source, index=False)
+
+    logs = load_logs(str(source))
+
+    assert logs.shape == (2, 4)
+    assert logs["level"].tolist() == ["INFO", "ERROR"]
+    assert str(logs["timestamp"].dt.tz) == "UTC"
+
+
+def test_load_logs_reads_valid_jsonl(tmp_path):
+    source = tmp_path / "logs.jsonl"
+    source.write_text(
+        '{"timestamp":"2025-01-01T00:00:00Z","level":"INFO","service":"api","duration_ms":10}\n'
+        '{"timestamp":"2025-01-01T00:01:00Z","level":"ERROR","service":"worker","duration_ms":25}\n',
+        encoding="utf-8",
+    )
+
+    logs = load_logs(str(source))
+
+    assert len(logs) == 2
+    assert logs["duration_ms"].tolist() == [10, 25]
+
+
+@pytest.mark.parametrize(
+    "row, message",
+    [
+        (
+            {"timestamp": "not-a-time", "level": "INFO", "service": "api", "duration_ms": 10},
+            "malformed",
+        ),
+        (
+            {"timestamp": "2025-01-01T00:00:00Z", "level": None, "service": "api", "duration_ms": 10},
+            "Null values",
+        ),
+        (
+            {"timestamp": "2025-01-01T00:00:00Z", "level": "INFO", "service": "api", "duration_ms": -1},
+            "non-negative",
+        ),
+    ],
+)
+def test_validate_logs_rejects_malformed_rows(row, message):
+    with pytest.raises(ValueError, match=message):
+        validate_logs(pd.DataFrame([row]))
+
+
+def test_validate_logs_rejects_missing_required_columns():
+    with pytest.raises(ValueError, match="Missing required log columns"):
+        validate_logs(pd.DataFrame({"timestamp": ["2025-01-01T00:00:00Z"]}))
+
+
+def test_prepare_log_features_accepts_unknown_categories():
+    logs = pd.DataFrame(
+        {
+            "timestamp": ["2025-01-01T00:00:00Z", "2025-01-01T00:01:00Z"],
+            "level": ["INFO", "NOTICE"],
+            "service": ["api", "new-service"],
+            "duration_ms": [10, 25],
         }
     )
 
-    X_train, X_test, y_train, y_test, preprocessor = prepare_pipeline_data(df)
+    features = prepare_log_features(logs)
 
-    assert X_train.shape[0] == y_train.shape[0]
-    assert X_test.shape[0] == y_test.shape[0]
-    assert X_train.shape[1] > 0
-    assert np.isfinite(X_train).all()
-    assert np.isfinite(X_test).all()
-    assert preprocessor is not None
+    assert "level_NOTICE" in features.columns
+    assert "service_new-service" in features.columns
+    assert features.shape[0] == 2
 
 
-def test_prepare_pipeline_data_returns_expected_proportions():
-    df = pd.DataFrame(
-        {
-            "tenure_months": [1, 2, 3, 4, 5, 6, 7, 8],
-            "monthly_charges": [20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0],
-            "contract_type": ["Month-to-month", "One year", "Month-to-month", "Two year", "Month-to-month", "One year", "Two year", "Two year"],
-            "payment_method": ["Electronic check", "Mailed check", "Electronic check", "Bank transfer", "Electronic check", "Mailed check", "Bank transfer", "Bank transfer"],
-            "churn": [0, 1, 0, 1, 0, 1, 0, 1],
-        }
-    )
+def test_synthetic_fallback_is_deterministic():
+    first = generate_synthetic_logs()
+    second = generate_synthetic_logs()
 
-    X_train, X_test, y_train, y_test, _ = prepare_pipeline_data(df)
-
-    expected_train_size = int(round(len(df) * 0.8))
-    expected_test_size = len(df) - expected_train_size
-
-    assert X_train.shape[0] == expected_train_size
-    assert X_test.shape[0] == expected_test_size
-    assert y_train.shape[0] == expected_train_size
-    assert y_test.shape[0] == expected_test_size
-
-
-def test_prepare_pipeline_data_handles_unknown_categories():
-    df = pd.DataFrame(
-        {
-            "tenure_months": [1, 2, 3, 4],
-            "monthly_charges": [20.0, 30.0, 40.0, 50.0],
-            "contract_type": ["Month-to-month", "One year", "Month-to-month", "Two year"],
-            "payment_method": ["Electronic check", "Mailed check", "Electronic check", "Bank transfer"],
-            "churn": [0, 1, 0, 1],
-        }
-    )
-
-    X_train, X_test, y_train, y_test, _ = prepare_pipeline_data(df)
-
-    assert X_train.shape[0] == y_train.shape[0]
-    assert X_test.shape[0] == y_test.shape[0]
-    assert X_train.shape[1] > 0
-    assert np.isfinite(X_train).all()
-    assert np.isfinite(X_test).all()
+    pd.testing.assert_frame_equal(first, second)
